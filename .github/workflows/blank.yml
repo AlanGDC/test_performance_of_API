@@ -1,0 +1,72 @@
+name: Load Test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  load-test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        agent: [1,2,3,4,5,6,7,8,9,10] # 10 parallel agents
+    outputs:
+      results: ${{ steps.collect.outputs.results }}
+
+    steps:
+      - name: Run GET request and measure time
+        id: request
+        run: |
+          URL="https://unrivaled-cascaron-5b90f5.netlify.app/.netlify/functions/comments"
+
+          start=$(date +%s%3N)  # start time in ms
+          http_code=$(curl -s -o /tmp/output.txt -w "%{http_code}" "$URL" || echo "000")
+          end=$(date +%s%3N)    # end time in ms
+
+          elapsed=$((end - start))
+
+          # Save result in JSON
+          echo "{\"agent\": \"${{ matrix.agent }}\", \"http_code\": \"$http_code\", \"time_ms\": $elapsed}" > result.json
+
+          echo "time_ms=$elapsed" >> $GITHUB_OUTPUT
+          echo "http_code=$http_code" >> $GITHUB_OUTPUT
+
+      - name: Upload results
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ matrix.agent }}
+          path: result.json
+
+  summarize:
+    needs: load-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all results
+        uses: actions/download-artifact@v4
+        with:
+          path: results
+
+      - name: Process results
+        id: process
+        run: |
+          files=$(ls results)
+          total=0
+          errors=0
+          count=0
+
+          for f in results/*/result.json; do
+            http_code=$(jq -r '.http_code' "$f")
+            time_ms=$(jq -r '.time_ms' "$f")
+
+            total=$((total + time_ms))
+            count=$((count + 1))
+
+            if [ "$http_code" -ne 200 ]; then
+              errors=$((errors + 1))
+            fi
+          done
+
+          avg=$((total / count))
+          error_rate=$((errors * 100 / count))
+
+          echo "Average Response Time: ${avg} ms"
+          echo "Error Rate: ${error_rate}%"
