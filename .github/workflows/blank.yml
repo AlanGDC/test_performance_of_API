@@ -9,24 +9,34 @@ on:
         default: "5"
 
 jobs:
+  set-matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.set-matrix.outputs.matrix }}
+    steps:
+      - id: set-matrix
+        run: |
+          count=${{ inputs.agents }}
+          arr=$(seq -s, 1 $count | sed 's/,/, /g')
+          echo "matrix={\"agent\":[${arr}]}" >> $GITHUB_OUTPUT
+
   load-test:
+    needs: set-matrix
     runs-on: ubuntu-latest
     strategy:
-      matrix:
-        agent: ${{ fromJSON(format('[{0}]', join(range(1, fromJSON(inputs.agents) + 1), ','))) }}
+      matrix: ${{ fromJSON(needs.set-matrix.outputs.matrix) }}
     steps:
       - name: Run GET request and measure time
         id: request
         run: |
           URL="https://unrivaled-cascaron-5b90f5.netlify.app/.netlify/functions/comments"
 
-          start=$(date +%s%3N)  # start time in ms
+          start=$(date +%s%3N)
           http_code=$(curl -s -o /tmp/output.txt -w "%{http_code}" "$URL" || echo "000")
-          end=$(date +%s%3N)    # end time in ms
+          end=$(date +%s%3N)
 
           elapsed=$((end - start))
 
-          # Save result in JSON
           echo "{\"agent\": \"${{ matrix.agent }}\", \"http_code\": \"$http_code\", \"time_ms\": $elapsed}" > result.json
 
       - name: Upload results
@@ -45,7 +55,6 @@ jobs:
           path: results
 
       - name: Process results
-        id: process
         run: |
           total=0
           errors=0
